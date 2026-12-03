@@ -1,0 +1,74 @@
+package keystream_test
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/djylb/keysync/keystream"
+	"github.com/djylb/lifecycle/backoff"
+	"github.com/djylb/timeshim"
+)
+
+func TestSenderLifecycle(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		mark := []byte("|")
+		s := keystream.NewSender(func(b []byte, r keystream.Record[int, string]) []byte {
+			if r.Gone {
+				return fmt.Appendf(b, "-%s;", r.Key)
+			}
+			return fmt.Appendf(b, "%s=%s;", r.Key, r.Body)
+		}, mark)
+		key, body := []byte("b"), []byte("1")
+		s.Put(0, key, body)
+		key[0], body[0], mark[0] = 'x', '9', '!'
+
+		calls := 0
+		s.PutCurrent(0, []byte("a"), nil, func() []byte {
+			calls++
+			return fmt.Append(nil, calls)
+		})
+		stale := false
+		s.Stale = func() bool { return stale }
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var frames bytes.Buffer
+		var opens, releases int
+		go s.Run(ctx, timeshim.Real, &backoff.Backoff{}, time.Second, func(context.Context) (io.Writer, func(), error) {
+			opens++
+			return &frames, func() { releases++ }, nil
+		})
+
+		check := func(want string, wantOpens, wantReleases int) {
+			t.Helper()
+			synctest.Wait()
+			if got := frames.String(); got != want || opens != wantOpens || releases != wantReleases {
+				t.Fatalf("frames %q, opens %d, releases %d; want %q, %d, %d",
+					got, opens, releases, want, wantOpens, wantReleases)
+			}
+			frames.Reset()
+		}
+		check("b=1;a=1;|", 1, 0)
+		s.Reset()
+		check("", 1, 0)
+		s.Put(0, []byte("b"), []byte("2"))
+		check("b=2;", 1, 0)
+		stale = true
+		s.Reset()
+		check("b=2;a=2;|", 2, 1)
+		key[0] = 'b'
+		s.Delete(0, key)
+		key[0] = 'x'
+		check("-b;", 2, 1)
+		s.Put(0, []byte("b"), []byte("3"))
+		check("b=3;", 2, 1)
+		s.Reset()
+		check("a=3;b=3;|", 3, 2)
+		cancel()
+		check("", 3, 3)
+	})
+}
