@@ -13,16 +13,20 @@ type Digest[S ~uint64] struct {
 	v [ltLanes]uint16
 }
 
-const ltLanes = 1024
+const (
+	ltLanes   = 1024
+	laneBytes = 2
+)
 
 // element is the vector of one shard.
 func element[S ~uint64](domain string, k Key[S], h [16]byte) []byte {
-	b := make([]byte, 0, len(domain)+8+4+16)
+	const keyBytes = 8 + 4 // uint64 segment and uint32 shard
+	b := make([]byte, 0, len(domain)+keyBytes+len(h))
 	b = append(b, domain...)
 	b = binary.BigEndian.AppendUint64(b, uint64(k.Seg))
 	b = binary.BigEndian.AppendUint32(b, k.Shard)
 	b = append(b, h[:]...)
-	return sha3.SumSHAKE256(b, 2*ltLanes)
+	return sha3.SumSHAKE256(b, laneBytes*ltLanes)
 }
 
 // Add adds one contribution. Supply the exact domain bytes, including any
@@ -31,7 +35,7 @@ func element[S ~uint64](domain string, k Key[S], h [16]byte) []byte {
 func (d *Digest[S]) Add(domain string, k Key[S], h [16]byte) {
 	e := element(domain, k, h)
 	for i := range d.v {
-		d.v[i] += binary.LittleEndian.Uint16(e[2*i:])
+		d.v[i] += binary.LittleEndian.Uint16(e[laneBytes*i:])
 	}
 }
 
@@ -40,15 +44,15 @@ func (d *Digest[S]) Add(domain string, k Key[S], h [16]byte) {
 func (d *Digest[S]) Remove(domain string, k Key[S], h [16]byte) {
 	e := element(domain, k, h)
 	for i := range d.v {
-		d.v[i] -= binary.LittleEndian.Uint16(e[2*i:])
+		d.v[i] -= binary.LittleEndian.Uint16(e[laneBytes*i:])
 	}
 }
 
 // Sum returns SHA-256 of the 1024 lanes encoded in little-endian order.
 func (d *Digest[S]) Sum() [32]byte {
-	var b [2 * ltLanes]byte
+	var b [laneBytes * ltLanes]byte
 	for i, x := range d.v {
-		binary.LittleEndian.PutUint16(b[2*i:], x)
+		binary.LittleEndian.PutUint16(b[laneBytes*i:], x)
 	}
 	return sha256.Sum256(b[:])
 }

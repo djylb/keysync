@@ -5,15 +5,16 @@ package keystream
 import "time"
 
 // Record holds the current state of (Topic, Key). Gone marks a deletion.
+// The host supplies the wire encoding.
 type Record[T, O comparable] struct {
-	// Origin identifies the source. Received is local receipt metadata.
-	// The host supplies the wire encoding.
-	Origin   O
+	// Received is local receipt metadata.
 	Received time.Time
-	Key      []byte
-	Body     []byte
-	Topic    T
-	Gone     bool
+	// Origin identifies the source.
+	Origin O
+	Topic  T
+	Key    []byte
+	Body   []byte
+	Gone   bool
 }
 
 // key keeps topic and key boundaries independent of their wire encoding.

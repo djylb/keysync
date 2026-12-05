@@ -12,6 +12,7 @@ import (
 type segment uint64
 
 func TestKeyOrderAndPacking(t *testing.T) {
+	t.Parallel()
 	keys := []keysync.Key[segment]{
 		{}, {Shard: math.MaxUint32}, {Seg: 1}, {Seg: math.MaxUint32, Shard: math.MaxUint32},
 	}
@@ -35,31 +36,16 @@ type shard struct {
 func (s shard) ShardHash() [16]byte { return s.hash }
 
 func TestDiffAgainstMap(t *testing.T) {
-	const domain = "inventory\x00"
+	t.Parallel()
+	const (
+		domain      = "inventory\x00"
+		rounds byte = 8
+	)
 	var table keysync.Table[shard]
 	var digest keysync.Digest[segment]
 	before := map[uint64]shard{}
-	for round := range 8 {
-		next := table
-		after := map[uint64]shard{}
-		var want []uint64
-		// Visit keys in packed order. Across rounds, some keys disappear,
-		// some hashes change, and others keep their hash but change revision.
-		for i := range 64 {
-			k := keysync.Key[segment]{Seg: segment(i / 8), Shard: uint32(i % 8)}.Pack()
-			if (i+round)%5 == 0 {
-				next = next.Without(k)
-			} else {
-				v := shard{hash: [16]byte{byte(i), byte((round + i%3) / 3)}, revision: round}
-				after[k] = v
-				next = next.With(k, v)
-			}
-			a, had := before[k]
-			b, has := after[k]
-			if had != has || a.hash != b.hash {
-				want = append(want, k)
-			}
-		}
+	for round := range rounds {
+		next, after, want := nextSnapshot(round, table, before)
 		got := slices.Collect(keysync.Diff(table, next))
 		if !slices.Equal(got, want) {
 			t.Fatalf("round %d: diff = %v, want %v", round, got, want)
@@ -82,4 +68,28 @@ func TestDiffAgainstMap(t *testing.T) {
 		}
 		table, before = next, after
 	}
+}
+
+func nextSnapshot(round byte, next keysync.Table[shard], before map[uint64]shard) (keysync.Table[shard], map[uint64]shard, []uint64) {
+	const keys byte = 64
+	after := map[uint64]shard{}
+	var want []uint64
+	// Visit keys in packed order. Across rounds, some keys disappear,
+	// some hashes change, and others keep their hash but change revision.
+	for i := range keys {
+		k := keysync.Key[segment]{Seg: segment(i / 8), Shard: uint32(i % 8)}.Pack()
+		if (i+round)%5 == 0 {
+			next = next.Without(k)
+		} else {
+			v := shard{hash: [16]byte{i, (round + i%3) / 3}, revision: int(round)}
+			after[k] = v
+			next = next.With(k, v)
+		}
+		a, had := before[k]
+		b, has := after[k]
+		if had != has || a.hash != b.hash {
+			want = append(want, k)
+		}
+	}
+	return next, after, want
 }

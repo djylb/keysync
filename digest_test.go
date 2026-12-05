@@ -8,6 +8,7 @@ import (
 )
 
 func TestDigestKnownAnswers(t *testing.T) {
+	t.Parallel()
 	// These vectors use an eight-byte big-endian segment, a four-byte big-endian
 	// shard, and the 16 hash bytes. SHAKE256 expands each element to 2048 bytes.
 	k := keysync.Key[uint64]{Seg: 0x0102030405060708, Shard: 0x90abcdef}
@@ -26,6 +27,7 @@ func TestDigestKnownAnswers(t *testing.T) {
 		"catalog\x00": "2c97682b945436ff8b8105756963f7bdcd6803ad3372901a38c720b2dd10ef72",
 	} {
 		t.Run(fmt.Sprintf("domain=%q", domain), func(t *testing.T) {
+			t.Parallel()
 			d := empty
 			d.Add(domain, k, h)
 			check(t, d, want)
@@ -38,6 +40,7 @@ func TestDigestKnownAnswers(t *testing.T) {
 }
 
 func TestDigestOrderAndRemoval(t *testing.T) {
+	t.Parallel()
 	const domain = "inventory\x00"
 	key := keysync.Key[uint64]{Seg: 7, Shard: 99}
 	h1, h2 := [16]byte{1}, [16]byte{2}

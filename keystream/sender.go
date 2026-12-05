@@ -24,20 +24,20 @@ type Sender[T, O comparable] struct {
 	Stale func() bool
 
 	appendRecord func([]byte, Record[T, O]) []byte
-	synced       []byte
-	mu           sync.Mutex
-	next         uint64                  // the place of the next new key
 	state        map[key[T]]placed[T, O] // key → current record
 	dirty        map[key[T]]placed[T, O] // key → last Put/Delete (Gone for deletes)
 	wake         chan struct{}
 	reset        chan struct{} // Reset: end the current stream, reopen at once
+	synced       []byte
+	mu           sync.Mutex
+	next         uint64 // the place of the next new key
 }
 
 // placed is a record with its key's place in the sending order.
 type placed[T, O comparable] struct {
-	Record[T, O]
-	at      uint64
 	current func() []byte
+	Record[T, O]
+	at uint64
 }
 
 // NewSender copies synced, the host's end-of-snapshot frame. On each
@@ -152,7 +152,7 @@ func (s *Sender[T, O]) Run(ctx context.Context, clock timeshim.Clock, bo *backof
 
 // serve writes the snapshot, its end marker and subsequent changes.
 // It reports whether a reset requested the next open.
-func (s *Sender[T, O]) serve(ctx context.Context, st io.Writer) (reset bool) {
+func (s *Sender[T, O]) serve(ctx context.Context, st io.Writer) bool {
 	s.mu.Lock()
 	clear(s.dirty)
 	ps := slices.Collect(maps.Values(s.state))

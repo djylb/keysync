@@ -1,21 +1,24 @@
-package keystream
+package keystream_test
 
 import (
 	"errors"
 	"io"
 	"testing"
 	"time"
+
+	"github.com/djylb/keysync/keystream"
 )
 
 // Topic and key can contain arbitrary bytes. A newer stream takes ownership
 // before the old reader's cancellation is delivered.
 func TestReplacedGeneration(t *testing.T) {
-	var r Receiver[string, int]
+	t.Parallel()
+	var r keystream.Receiver[string, int]
 	var cancelled bool
 	first := r.Begin(func() { cancelled = true })
-	put := func(s *Stream[string, int], topic, key string) {
+	put := func(s *keystream.Stream[string, int], topic, key string) {
 		t.Helper()
-		err := s.Apply(Record[string, int]{Topic: topic, Key: []byte(key), Body: []byte("v")}, false)
+		err := s.Apply(keystream.Record[string, int]{Topic: topic, Key: []byte(key), Body: []byte("v")}, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -26,17 +29,17 @@ func TestReplacedGeneration(t *testing.T) {
 	if !cancelled {
 		t.Fatal("old reader still active")
 	}
-	if err := first.Apply(Record[string, int]{}, true); !errors.Is(err, ErrReplaced) {
+	if err := first.Apply(keystream.Record[string, int]{}, true); !errors.Is(err, keystream.ErrReplaced) {
 		t.Fatalf("old synced: %v", err)
 	}
-	if err := first.End(nil); !errors.Is(err, ErrReplaced) {
+	if err := first.End(nil); !errors.Is(err, keystream.ErrReplaced) {
 		t.Fatalf("old FIN: %v", err)
 	}
 	put(next, "a", "\x00b")
 	if len(r.Records()) != 2 {
 		t.Fatal("incomplete replay dropped a key")
 	}
-	if err := next.Apply(Record[string, int]{}, true); err != nil {
+	if err := next.Apply(keystream.Record[string, int]{}, true); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := r.Get("a\x00", []byte("b")); ok {
@@ -51,8 +54,9 @@ func TestReplacedGeneration(t *testing.T) {
 }
 
 func TestReceiverOwnsAppliedBytes(t *testing.T) {
-	type record = Record[int, string]
-	var r Receiver[int, string]
+	t.Parallel()
+	type record = keystream.Record[int, string]
+	var r keystream.Receiver[int, string]
 	var changes, refreshes []record
 	r.OnChange = func(rec record) {
 		changes = append(changes, rec)
@@ -70,11 +74,7 @@ func TestReceiverOwnsAppliedBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	key[0], body[0] = 'x', 'x'
-	stored, ok := r.Get(7, []byte("key"))
-	if !ok || string(stored) != "one" || len(changes) != 1 ||
-		string(changes[0].Key) != "key" || string(changes[0].Body) != "one" {
-		t.Fatalf("after input reuse: Get = %q, %t; changes = %+v", stored, ok, changes)
-	}
+	checkAppliedBytes(t, &r, changes)
 
 	key[0], body[0] = 'k', 'o'
 	rec.Received = time.Unix(2, 0)
@@ -86,11 +86,27 @@ func TestReceiverOwnsAppliedBytes(t *testing.T) {
 	}
 
 	gone := r.Close()
-	if !cancelled || len(gone) != 1 || !gone[0].Gone || string(gone[0].Key) != "key" ||
-		len(r.Records()) != 0 || len(changes) != 1 {
+	if !cancelled || len(changes) != 1 {
 		t.Fatalf("close: cancelled = %t, gone = %+v, changes = %+v", cancelled, gone, changes)
 	}
-	if err := s.End(io.EOF); !errors.Is(err, ErrReplaced) {
+	checkClosedReceiver(t, &r, s, gone)
+}
+
+func checkAppliedBytes(t *testing.T, r *keystream.Receiver[int, string], changes []keystream.Record[int, string]) {
+	t.Helper()
+	stored, ok := r.Get(7, []byte("key"))
+	if !ok || string(stored) != "one" || len(changes) != 1 ||
+		string(changes[0].Key) != "key" || string(changes[0].Body) != "one" {
+		t.Fatalf("after input reuse: Get = %q, %t; changes = %+v", stored, ok, changes)
+	}
+}
+
+func checkClosedReceiver(t *testing.T, r *keystream.Receiver[int, string], s *keystream.Stream[int, string], gone []keystream.Record[int, string]) {
+	t.Helper()
+	if len(gone) != 1 || !gone[0].Gone || string(gone[0].Key) != "key" || len(r.Records()) != 0 {
+		t.Fatalf("close: gone = %+v, remaining = %+v", gone, r.Records())
+	}
+	if err := s.End(io.EOF); !errors.Is(err, keystream.ErrReplaced) {
 		t.Fatalf("closed stream End = %v", err)
 	}
 	if err := r.Begin(nil).End(io.EOF); err != nil {

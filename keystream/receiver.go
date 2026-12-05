@@ -28,17 +28,18 @@ type Receiver[T, O comparable] struct {
 	// Accept filters records before applying them; nil accepts all. Called
 	// before the record is applied, outside the lock.
 	Accept func(Record[T, O]) bool
-	// MaxKeys limits stored keys per topic. Nonpositive values are unlimited.
-	MaxKeys int
 
-	mu    sync.Mutex // the state, the current stream and the queue
 	cur   func()
-	gen   uint64
 	state map[key[T]]Record[T, O]
 	count map[T]int
 	// queue is the changes not yet delivered; busy: a goroutine delivers.
 	queue []delivery[T, O]
-	busy  bool
+
+	// MaxKeys limits stored keys per topic. Nonpositive values are unlimited.
+	MaxKeys int
+	mu      sync.Mutex // the state, the current stream and the queue
+	gen     uint64
+	busy    bool
 }
 
 // delivery is one queued callback: a change or (refresh) a refresh.
@@ -51,8 +52,8 @@ type delivery[T, O comparable] struct {
 // Its owner calls Apply in stream order and End when the reader finishes.
 type Stream[T, O comparable] struct {
 	receiver *Receiver[T, O]
-	gen      uint64
 	seen     map[key[T]]bool
+	gen      uint64
 }
 
 // Begin replaces the active stream and interrupts its reader outside the lock.
@@ -87,16 +88,9 @@ func (s *Stream[T, O]) Apply(rec Record[T, O], synced bool) error {
 		r.mu.Unlock()
 		return ErrReplaced
 	}
-	switch {
-	case synced && s.seen != nil:
-		for k, old := range r.state {
-			if !s.seen[k] {
-				r.drop(k, old, rec.Origin)
-			}
-		}
-		s.seen = nil
-	case synced:
-	default:
+	if synced {
+		s.finishReplay(rec.Origin)
+	} else {
 		if s.seen != nil {
 			s.seen[rec.id()] = true
 		}
@@ -104,6 +98,19 @@ func (s *Stream[T, O]) Apply(rec Record[T, O], synced bool) error {
 	}
 	r.deliver()
 	return nil
+}
+
+// finishReplay removes keys omitted from the first replay (s.receiver.mu held).
+func (s *Stream[T, O]) finishReplay(origin O) {
+	if s.seen == nil {
+		return
+	}
+	for k, old := range s.receiver.state {
+		if !s.seen[k] {
+			s.receiver.drop(k, old, origin)
+		}
+	}
+	s.seen = nil
 }
 
 // End detaches the current reader, preserving its state for the next Begin.

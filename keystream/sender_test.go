@@ -15,6 +15,7 @@ import (
 )
 
 func TestSenderLifecycle(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		mark := []byte("|")
 		s := keystream.NewSender(func(b []byte, r keystream.Record[int, string]) []byte {
