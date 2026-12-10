@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -71,5 +72,44 @@ func TestSenderLifecycle(t *testing.T) {
 		check("a=3;b=3;|", 3, 2)
 		cancel()
 		check("", 3, 3)
+	})
+}
+
+type retrySchedule struct {
+	delay    atomic.Int64
+	attempts int
+}
+
+func (s *retrySchedule) Next() time.Duration {
+	s.attempts++
+	return time.Duration(s.delay.Load())
+}
+
+func (s *retrySchedule) Reset() { s.attempts = 0 }
+
+func TestSenderRetrySchedule(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := keystream.NewSender(func(b []byte, r keystream.Record[int, int]) []byte { return b }, nil)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		bo := &retrySchedule{}
+		bo.delay.Store(int64(2 * time.Second))
+		var attempts []time.Duration
+		start := time.Now()
+		go s.Run(ctx, timeshim.Real, bo, time.Minute, func(context.Context) (io.Writer, func(), error) {
+			attempts = append(attempts, time.Since(start))
+			if len(attempts) == 3 {
+				return io.Discard, func() {}, nil
+			}
+			return nil, nil, io.ErrClosedPipe
+		})
+		synctest.Wait()
+		bo.delay.Store(int64(5 * time.Second))
+		time.Sleep(7 * time.Second)
+		synctest.Wait()
+		if len(attempts) != 3 || attempts[0] != 0 || attempts[1] != 2*time.Second || attempts[2] != 7*time.Second || bo.attempts != 2 {
+			t.Fatalf("open times %v, retries %d", attempts, bo.attempts)
+		}
 	})
 }

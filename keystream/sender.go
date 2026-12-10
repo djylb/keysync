@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/djylb/lifecycle/backoff"
 	"github.com/djylb/timeshim"
 )
 
@@ -114,12 +113,19 @@ func (s *Sender[T, O]) poke() {
 	}
 }
 
+// Backoff controls the delay between connection attempts. Run calls its
+// methods serially. Implementations may sample current settings in Next.
+type Backoff interface {
+	Next() time.Duration
+	Reset()
+}
+
 // Run publishes a full snapshot on each open, followed by the dirty records.
 // It calls the release function of each successful open when serving ends.
 // Failed opens and writes use bo, which resets after a steadyAfter interval.
 // Supply a non-nil clock and a backoff for this run. For prompt shutdown, the
 // host must arrange for open and blocked writes to return on cancellation.
-func (s *Sender[T, O]) Run(ctx context.Context, clock timeshim.Clock, bo *backoff.Backoff, steadyAfter time.Duration, open func(context.Context) (io.Writer, func(), error)) {
+func (s *Sender[T, O]) Run(ctx context.Context, clock timeshim.Clock, bo Backoff, steadyAfter time.Duration, open func(context.Context) (io.Writer, func(), error)) {
 	wait := time.Duration(0)
 	for ctx.Err() == nil {
 		if wait > 0 {
