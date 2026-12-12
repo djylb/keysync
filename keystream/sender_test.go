@@ -90,7 +90,7 @@ func (s *retrySchedule) Reset() { s.attempts = 0 }
 func TestSenderRetrySchedule(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		s := keystream.NewSender(func(b []byte, r keystream.Record[int, int]) []byte { return b }, nil)
+		s := keystream.NewSender(func(b []byte, _ keystream.Record[int, int]) []byte { return b }, nil)
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		bo := &retrySchedule{}
