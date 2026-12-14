@@ -1,8 +1,8 @@
-github.com/djylb/lifecycle v0.0.0-20261205173731-3e5a5bb8d906 h1:SNkjAV4dLTi01FG8Nvp1svOpg6fJOP2EuTUE7TsLrhE=
-github.com/djylb/lifecycle v0.0.0-20261205173731-3e5a5bb8d906/go.mod h1:joKYONDHY/MLtzuUcZImsMzD5UidjeFJsw8TL8rX4a4=
-github.com/djylb/pmap v0.0.0-20261205165555-78d4cded4eca h1:JJu3gw4uPl9aDtIViG0WlqlgYCtq7YoRT9XCS5ofFO4=
-github.com/djylb/pmap v0.0.0-20261205165555-78d4cded4eca/go.mod h1:bq/fxMeafrCPAl5+xrMqScOqKtZITXSsOGXLYpLtlPE=
-github.com/djylb/scaletest v0.0.0-20261128090053-3d82661a7437 h1:5bqstpwpsM6rku0ndP7gqMmVtlMYazqKAPNlT/KPqEk=
-github.com/djylb/scaletest v0.0.0-20261128090053-3d82661a7437/go.mod h1:RhF1+DEk2fqDNJbxt8tvVNYEQ2KKzgL4NjS8RiIDgyI=
-github.com/djylb/timeshim v0.0.0-20261205172209-dd4a81d840f3 h1:NUAgzUJmfiF91eFQW567nCG/ErnA5XYRxfWk75kIxhA=
-github.com/djylb/timeshim v0.0.0-20261205172209-dd4a81d840f3/go.mod h1:btb4BaMuOhpcFZzNgd0ZiXt621fpdKjgi6uClfmtZek=
+github.com/djylb/lifecycle v0.0.0-20261214061345-f58d1a511b48 h1:aV5/Gi0rOGL6xq83pTLwxjJmrVrMQ4nt0gJn/X0r8qk=
+github.com/djylb/lifecycle v0.0.0-20261214061345-f58d1a511b48/go.mod h1:V6Mt7I7V2sFuVzqgTZ/3hfP90cxceQwqEEufgcn1rC8=
+github.com/djylb/pmap v0.0.0-20261214061704-7d88fe0b2887 h1:YjGQMiMpbwvRhP2LNcAtnIFipXdiyDEa/wlwqVoiHno=
+github.com/djylb/pmap v0.0.0-20261214061704-7d88fe0b2887/go.mod h1:qPRQZpX5oUBAj6e6JEhM57oKLFfyimlHirycndqycxg=
+github.com/djylb/scaletest v0.0.0-20261210142925-a735b0bbd9bc h1:UbgYwUybmQZhYC1Z+kTqqlxmZ6O4KuiQZcgXq2Bxz3o=
+github.com/djylb/scaletest v0.0.0-20261210142925-a735b0bbd9bc/go.mod h1:RhF1+DEk2fqDNJbxt8tvVNYEQ2KKzgL4NjS8RiIDgyI=
+github.com/djylb/timeshim v0.0.0-20261210142930-56de6c86212d h1:c2WWat9ebtynI9WT8zGcR0XLtJoCTgwvLvI+WF6hoFc=
+github.com/djylb/timeshim v0.0.0-20261210142930-56de6c86212d/go.mod h1:btb4BaMuOhpcFZzNgd0ZiXt621fpdKjgi6uClfmtZek=
