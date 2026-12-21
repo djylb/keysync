@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"io"
-	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -86,9 +85,12 @@ func (s *Sender[T, O]) Delete(topic T, key []byte) {
 }
 
 // appendPlaced encodes a captured batch outside the sender lock.
-func (s *Sender[T, O]) appendPlaced(b []byte, ps []placed[T, O]) []byte {
+func (s *Sender[T, O]) appendPlaced(ctx context.Context, b []byte, ps []placed[T, O]) []byte {
 	slices.SortFunc(ps, func(x, y placed[T, O]) int { return cmp.Compare(x.at, y.at) })
 	for _, p := range ps {
+		if ctx.Err() != nil {
+			return nil
+		}
 		if p.current != nil {
 			p.Body = p.current()
 		}
@@ -129,25 +131,22 @@ func (s *Sender[T, O]) Run(ctx context.Context, clock timeshim.Clock, bo Backoff
 	wait := time.Duration(0)
 	for ctx.Err() == nil {
 		if wait > 0 {
-			t := timeshim.NewTimer(clock, wait)
-			select {
-			case <-ctx.Done():
-				t.Stop()
-				return
-			case <-t.C:
-			case <-s.reset:
-				t.Stop()
-			}
+			s.wait(ctx, clock, wait)
+		}
+		if ctx.Err() != nil {
+			return
 		}
 		start := clock.Now()
 		if st, release, err := open(ctx); err == nil {
-			reset := s.serve(ctx, st)
-			release()
+			reset := s.serve(ctx, st, release)
 			if reset {
 				bo.Reset()
 				wait = 0
 				continue
 			}
+		}
+		if ctx.Err() != nil {
+			return
 		}
 		if timeshim.Since(clock, start) >= steadyAfter {
 			bo.Reset() // a stream that held starts the backoff over
@@ -156,16 +155,36 @@ func (s *Sender[T, O]) Run(ctx context.Context, clock timeshim.Clock, bo Backoff
 	}
 }
 
+func (s *Sender[T, O]) wait(ctx context.Context, clock timeshim.Clock, delay time.Duration) {
+	t := timeshim.NewTimer(clock, delay)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+	case <-t.C:
+	case <-s.reset:
+	}
+}
+
+// capture copies a batch while holding the sender lock.
+func capture[T, O comparable](records map[key[T]]placed[T, O]) []placed[T, O] {
+	batch := make([]placed[T, O], 0, len(records))
+	for _, p := range records {
+		batch = append(batch, p)
+	}
+	return batch
+}
+
 // serve writes the snapshot, its end marker and subsequent changes.
 // It reports whether a reset requested the next open.
-func (s *Sender[T, O]) serve(ctx context.Context, st io.Writer) bool {
+func (s *Sender[T, O]) serve(ctx context.Context, st io.Writer, release func()) bool {
+	defer release()
 	s.mu.Lock()
 	clear(s.dirty)
-	ps := slices.Collect(maps.Values(s.state))
+	ps := capture(s.state)
 	s.mu.Unlock()
-	b := s.appendPlaced(nil, ps)
+	b := s.appendPlaced(ctx, nil, ps)
 	b = append(b, s.synced...)
-	for {
+	for ctx.Err() == nil {
 		if len(b) > 0 { // a wake whose changes the full state carried already
 			if n, err := st.Write(b); err != nil || n != len(b) {
 				return false
@@ -183,9 +202,10 @@ func (s *Sender[T, O]) serve(ctx context.Context, st io.Writer) bool {
 		case <-s.wake:
 		}
 		s.mu.Lock()
-		ps = slices.Collect(maps.Values(s.dirty))
+		ps = capture(s.dirty)
 		clear(s.dirty)
 		s.mu.Unlock()
-		b = s.appendPlaced(b[:0], ps)
+		b = s.appendPlaced(ctx, b[:0], ps)
 	}
+	return false
 }

@@ -113,3 +113,66 @@ func TestSenderRetrySchedule(t *testing.T) {
 		}
 	})
 }
+
+func TestCancelDuringSnapshot(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s := keystream.NewSender(func(b []byte, r keystream.Record[int, int]) []byte {
+		return append(b, r.Key...)
+	}, []byte("|"))
+	s.PutCurrent(0, []byte("a"), nil, func() []byte {
+		cancel()
+		return nil
+	})
+	var frames bytes.Buffer
+	var releases int
+	bo := &retrySchedule{}
+	s.Run(ctx, timeshim.Real, bo, time.Second, func(context.Context) (io.Writer, func(), error) {
+		return &frames, func() { releases++ }, nil
+	})
+	if frames.Len() != 0 || releases != 1 || bo.attempts != 0 {
+		t.Fatalf("after cancellation: frames %q, releases %d, retries %d", frames.String(), releases, bo.attempts)
+	}
+}
+
+func TestReleaseOnEncoderPanic(t *testing.T) {
+	t.Parallel()
+	s := keystream.NewSender(func([]byte, keystream.Record[int, int]) []byte {
+		panic("encoder")
+	}, nil)
+	s.Put(0, nil, nil)
+	releases := 0
+	defer func() {
+		if recover() != "encoder" || releases != 1 {
+			t.Fatalf("expected encoder panic and one release, releases = %d", releases)
+		}
+	}()
+	s.Run(t.Context(), timeshim.Real, &retrySchedule{}, time.Second, func(context.Context) (io.Writer, func(), error) {
+		return io.Discard, func() { releases++ }, nil
+	})
+}
+
+func BenchmarkSenderSnapshot(b *testing.B) {
+	s := keystream.NewSender(func(buf []byte, _ keystream.Record[int, int]) []byte {
+		return buf
+	}, []byte("|"))
+	for i := range byte(100) {
+		s.Put(0, []byte{i}, nil)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		ctx, cancel := context.WithCancel(b.Context())
+		s.Run(ctx, timeshim.Real, &retrySchedule{}, time.Second, func(context.Context) (io.Writer, func(), error) {
+			return stopWriter(cancel), func() {}, nil
+		})
+		cancel()
+	}
+}
+
+type stopWriter context.CancelFunc
+
+func (stop stopWriter) Write(p []byte) (int, error) {
+	stop()
+	return len(p), nil
+}

@@ -24,3 +24,8 @@ type key[T comparable] struct {
 }
 
 func (r Record[T, O]) id() key[T] { return key[T]{r.Topic, string(r.Key)} }
+
+func (r Record[T, O]) clone() Record[T, O] {
+	r.Key, r.Body = append([]byte(nil), r.Key...), append([]byte(nil), r.Body...)
+	return r
+}

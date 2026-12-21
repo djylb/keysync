@@ -1,6 +1,7 @@
 package keystream
 
 import (
+	"container/list"
 	"errors"
 	"io"
 	"sync"
@@ -10,11 +11,16 @@ import (
 // ErrReplaced ends reception on a stream a newer one replaced.
 var ErrReplaced = errors.New("report: replaced by a newer stream")
 
+// ErrLimit reports a new key beyond the per-topic limit.
+var ErrLimit = errors.New("keystream: topic key limit exceeded")
+
 // Receiver tracks one sender across successive streams. Its zero value is
 // ready to use. Configure its fields before use and do not copy it after use.
 // Receiver methods are safe to call concurrently. Change and refresh
 // callbacks run serially in application order, outside the lock. They may
 // call receiver methods and must treat record slices as read-only.
+// A panic or Goexit propagates to the caller. The next successful Apply
+// delivers remaining callbacks in order without retrying the interrupted one.
 type Receiver[T, O comparable] struct {
 	// Now, when set, supplies Received for each incoming record. Now and
 	// Accept may be called concurrently by overlapping readers.
@@ -35,7 +41,8 @@ type Receiver[T, O comparable] struct {
 	// queue is the changes not yet delivered; busy: a goroutine delivers.
 	queue []delivery[T, O]
 
-	// MaxKeys limits stored keys per topic. Nonpositive values are unlimited.
+	// MaxKeys limits visible keys per topic and separately limits keys in
+	// an incoming snapshot. Nonpositive values are unlimited.
 	MaxKeys int
 	mu      sync.Mutex // the state, the current stream and the queue
 	gen     uint64
@@ -52,7 +59,9 @@ type delivery[T, O comparable] struct {
 // Its owner calls Apply in stream order and End when the reader finishes.
 type Stream[T, O comparable] struct {
 	receiver *Receiver[T, O]
-	seen     map[key[T]]bool
+	seen     map[key[T]]*list.Element // nil for visible keys, list entry for staged puts
+	count    map[T]int
+	pending  list.List
 	gen      uint64
 }
 
@@ -61,7 +70,7 @@ func (r *Receiver[T, O]) Begin(cancel func()) *Stream[T, O] {
 	r.mu.Lock()
 	old := r.cur
 	r.cur, r.gen = cancel, r.gen+1
-	gen := r.gen
+	gen, size := r.gen, len(r.state)
 	if r.state == nil {
 		r.state, r.count = map[key[T]]Record[T, O]{}, map[T]int{}
 	}
@@ -69,20 +78,25 @@ func (r *Receiver[T, O]) Begin(cancel func()) *Stream[T, O] {
 	if old != nil {
 		old() // outside the lock; its reader sees the generation change
 	}
-	return &Stream[T, O]{receiver: r, gen: gen, seen: make(map[key[T]]bool)}
+	s := &Stream[T, O]{receiver: r, gen: gen, seen: make(map[key[T]]*list.Element, size)}
+	if r.MaxKeys > 0 {
+		s.count = make(map[T]int)
+	}
+	return s
 }
 
 // Apply processes a record, copying any key and body retained in the state.
 // The first synced mark removes keys omitted from this stream's replay.
+// If old keys fill the topic, new keys wait for this mark, coalescing
+// repeated puts. Exceeding MaxKeys within the replay or later in the live
+// state returns ErrLimit without applying the excess key.
 // The owner calls Apply serially and may reuse its buffers after it returns.
 func (s *Stream[T, O]) Apply(rec Record[T, O], synced bool) error {
 	r := s.receiver
 	if r.Now != nil {
 		rec.Received = r.Now()
 	}
-	if !synced && r.Accept != nil && !r.Accept(rec) {
-		return nil
-	}
+	accepted := synced || r.Accept == nil || r.Accept(rec)
 	r.mu.Lock()
 	if r.gen != s.gen {
 		r.mu.Unlock()
@@ -90,14 +104,79 @@ func (s *Stream[T, O]) Apply(rec Record[T, O], synced bool) error {
 	}
 	if synced {
 		s.finishReplay(rec.Origin)
-	} else {
-		if s.seen != nil {
-			s.seen[rec.id()] = true
+	} else if accepted {
+		if err := s.apply(rec); err != nil {
+			r.mu.Unlock()
+			return err
 		}
-		r.apply(rec)
 	}
 	r.deliver()
 	return nil
+}
+
+// apply tracks only live replay keys. An old snapshot may still occupy
+// every visible slot until the marker identifies which keys are obsolete.
+func (s *Stream[T, O]) apply(rec Record[T, O]) error {
+	r, k := s.receiver, rec.id()
+	switch {
+	case s.seen == nil:
+		if !rec.Gone && r.full(k) {
+			return ErrLimit
+		}
+	case rec.Gone:
+		if elem, seen := s.seen[k]; seen {
+			delete(s.seen, k)
+			if s.count != nil {
+				decrement(s.count, rec.Topic)
+			}
+			if elem != nil {
+				s.pending.Remove(elem)
+				return nil
+			}
+		}
+	default:
+		return s.replayPut(k, rec)
+	}
+	r.apply(k, rec)
+	return nil
+}
+
+func (s *Stream[T, O]) replayPut(k key[T], rec Record[T, O]) error {
+	r := s.receiver
+	elem, seen := s.seen[k]
+	if !seen && s.count != nil {
+		if s.count[rec.Topic] >= r.MaxKeys {
+			return ErrLimit
+		}
+		s.count[rec.Topic]++
+	}
+	switch {
+	case elem != nil:
+		elem.Value = rec.clone()
+		return nil
+	case !seen && r.full(k):
+		s.seen[k] = s.pending.PushBack(rec.clone())
+		return nil
+	case !seen:
+		s.seen[k] = nil
+	}
+	r.apply(k, rec)
+	return nil
+}
+
+func (r *Receiver[T, O]) full(k key[T]) bool {
+	if r.MaxKeys <= 0 || r.count[k.topic] < r.MaxKeys {
+		return false
+	}
+	_, had := r.state[k]
+	return !had
+}
+
+func decrement[T comparable](counts map[T]int, topic T) {
+	counts[topic]--
+	if counts[topic] == 0 {
+		delete(counts, topic)
+	}
 }
 
 // finishReplay removes keys omitted from the first replay (s.receiver.mu held).
@@ -106,11 +185,20 @@ func (s *Stream[T, O]) finishReplay(origin O) {
 		return
 	}
 	for k, old := range s.receiver.state {
-		if !s.seen[k] {
+		if _, seen := s.seen[k]; !seen {
 			s.receiver.drop(k, old, origin)
 		}
 	}
-	s.seen = nil
+	for elem := s.pending.Front(); elem != nil; elem = elem.Next() {
+		rec, _ := elem.Value.(Record[T, O])
+		s.receiver.insert(rec.id(), rec)
+	}
+	s.clearReplay()
+}
+
+func (s *Stream[T, O]) clearReplay() {
+	s.pending.Init()
+	s.seen, s.count = nil, nil
 }
 
 // End detaches the current reader, preserving its state for the next Begin.
@@ -118,6 +206,7 @@ func (s *Stream[T, O]) finishReplay(origin O) {
 func (s *Stream[T, O]) End(err error) error {
 	r := s.receiver
 	r.mu.Lock()
+	s.clearReplay()
 	if r.gen == s.gen {
 		r.cur = nil
 	} else {
@@ -130,36 +219,43 @@ func (s *Stream[T, O]) End(err error) error {
 	return err
 }
 
-// deliver hands the queue to the callbacks; called with r.mu held, returns
-// with it released. Only one goroutine delivers: another one that queued
-// meanwhile leaves its changes to it.
+// deliver starts with r.mu held and releases it before returning.
+// Transfer one notification at a time. The uncalled tail stays ahead of
+// reentrant updates and Close can discard it even during a callback.
 func (r *Receiver[T, O]) deliver() {
-	if r.busy {
+	if r.busy || len(r.queue) == 0 {
 		r.mu.Unlock()
 		return
 	}
 	r.busy = true
-	for len(r.queue) > 0 {
-		q := r.queue
-		r.queue = nil
+	defer func() {
+		r.busy = false
 		r.mu.Unlock()
-		for _, d := range q {
-			switch {
-			case d.refresh:
-				r.OnRefresh(d.rec)
-			case r.OnChange != nil:
-				r.OnChange(d.rec)
-			}
+	}()
+	for len(r.queue) > 0 {
+		d := r.queue[0]
+		r.queue[0] = delivery[T, O]{}
+		r.queue = r.queue[1:]
+		if len(r.queue) == 0 {
+			r.queue = nil
 		}
-		r.mu.Lock()
+		r.notify(d)
 	}
-	r.busy = false
+}
+
+// notify restores the lock even when a callback unwinds the dispatcher.
+func (r *Receiver[T, O]) notify(d delivery[T, O]) {
 	r.mu.Unlock()
+	defer r.mu.Lock()
+	if d.refresh {
+		r.OnRefresh(d.rec)
+	} else {
+		r.OnChange(d.rec)
+	}
 }
 
 // apply sets one record (r.mu held).
-func (r *Receiver[T, O]) apply(rec Record[T, O]) {
-	k := rec.id()
+func (r *Receiver[T, O]) apply(k key[T], rec Record[T, O]) {
 	old, had := r.state[k]
 	if rec.Gone {
 		if had {
@@ -168,17 +264,24 @@ func (r *Receiver[T, O]) apply(rec Record[T, O]) {
 		return
 	}
 	if !had {
-		if r.MaxKeys > 0 && r.count[rec.Topic] >= r.MaxKeys {
-			return
-		}
-		r.count[rec.Topic]++
-	} else if old.Origin == rec.Origin && string(old.Body) == string(rec.Body) {
+		r.insert(k, rec.clone())
+		return
+	}
+	if old.Origin == rec.Origin && string(old.Body) == string(rec.Body) {
 		if r.OnRefresh != nil {
 			r.queue = append(r.queue, delivery[T, O]{rec: old, refresh: true})
 		}
 		return
 	}
-	rec.Key, rec.Body = append([]byte(nil), rec.Key...), append([]byte(nil), rec.Body...)
+	r.store(k, rec.clone())
+}
+
+func (r *Receiver[T, O]) insert(k key[T], rec Record[T, O]) {
+	r.count[rec.Topic]++
+	r.store(k, rec)
+}
+
+func (r *Receiver[T, O]) store(k key[T], rec Record[T, O]) {
 	r.state[k] = rec
 	if r.OnChange != nil {
 		r.queue = append(r.queue, delivery[T, O]{rec: rec})
@@ -188,7 +291,7 @@ func (r *Receiver[T, O]) apply(rec Record[T, O]) {
 // drop removes one key (r.mu held).
 func (r *Receiver[T, O]) drop(k key[T], old Record[T, O], origin O) {
 	delete(r.state, k)
-	r.count[old.Topic]--
+	decrement(r.count, old.Topic)
 	if r.OnChange != nil {
 		r.queue = append(r.queue, delivery[T, O]{rec: Record[T, O]{Origin: origin, Topic: old.Topic, Key: old.Key, Gone: true}})
 	}
@@ -216,8 +319,8 @@ func (r *Receiver[T, O]) Records() []Record[T, O] {
 
 // Close invalidates the current stream, cancels its reader and clears the
 // state. It returns the removed keys as read-only Gone records. It discards
-// pending notifications still in the queue. A batch already handed to the
-// callback dispatcher can finish after Close returns. A later Begin starts
+// pending notifications still in the queue. A callback already dispatched
+// can finish after Close returns. A later Begin starts
 // with an empty state.
 func (r *Receiver[T, O]) Close() []Record[T, O] {
 	r.mu.Lock()
@@ -226,11 +329,10 @@ func (r *Receiver[T, O]) Close() []Record[T, O] {
 	r.gen++
 	r.queue = nil
 	gone := make([]Record[T, O], 0, len(r.state))
-	for k, old := range r.state {
-		delete(r.state, k)
-		r.count[old.Topic]--
+	for _, old := range r.state {
 		gone = append(gone, Record[T, O]{Topic: old.Topic, Key: old.Key, Gone: true})
 	}
+	r.state, r.count = nil, nil
 	r.mu.Unlock()
 	if cur != nil {
 		cur()

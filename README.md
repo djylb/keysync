@@ -35,3 +35,11 @@ if err := stream.Apply(keystream.Record[string, uint64]{}, true); err != nil {
 }
 return stream.End(io.EOF)
 ```
+
+A positive `Receiver.MaxKeys` bounds visible keys and incoming replay keys
+separately per topic. When old keys fill a topic, replacements wait for the
+first synced mark. Ending the stream before that mark discards staged puts.
+Changes already applied to visible keys remain in effect. Handle
+`errors.Is(err, keystream.ErrLimit)` from `Apply` as an incomplete update.
+End that stream and resolve the capacity mismatch before retrying.
+Nonpositive limits allow any number of keys.
