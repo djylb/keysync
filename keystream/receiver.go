@@ -9,7 +9,7 @@ import (
 )
 
 // ErrReplaced ends reception on a stream a newer one replaced.
-var ErrReplaced = errors.New("report: replaced by a newer stream")
+var ErrReplaced = errors.New("keystream: replaced by a newer stream")
 
 // ErrLimit reports a new key beyond the per-topic limit. The update is
 // incomplete: end the stream, and make the limit fit what the sender holds
