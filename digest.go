@@ -9,6 +9,9 @@ import (
 // Digest incrementally tracks shard contributions in 1024 uint16 lanes.
 // Its zero value represents an empty table. A Digest can be copied for an
 // independent snapshot. Synchronize shared access when any caller mutates it.
+//
+// Digests of two sides are comparable only when both pass exactly the same
+// domain, including any trailing NUL.
 type Digest[S ~uint64] struct {
 	v [ltLanes]uint16
 }

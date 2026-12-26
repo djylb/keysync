@@ -11,7 +11,9 @@ import (
 // ErrReplaced ends reception on a stream a newer one replaced.
 var ErrReplaced = errors.New("report: replaced by a newer stream")
 
-// ErrLimit reports a new key beyond the per-topic limit.
+// ErrLimit reports a new key beyond the per-topic limit. The update is
+// incomplete: end the stream, and make the limit fit what the sender holds
+// before opening another.
 var ErrLimit = errors.New("keystream: topic key limit exceeded")
 
 // Receiver tracks one sender across successive streams. Its zero value is
@@ -42,7 +44,8 @@ type Receiver[T, O comparable] struct {
 	queue []delivery[T, O]
 
 	// MaxKeys limits visible keys per topic and separately limits keys in
-	// an incoming snapshot. Nonpositive values are unlimited.
+	// an incoming snapshot. When old keys fill a topic, new ones wait for the
+	// first synced mark. Nonpositive values are unlimited.
 	MaxKeys int
 	mu      sync.Mutex // the state, the current stream and the queue
 	gen     uint64
@@ -202,6 +205,8 @@ func (s *Stream[T, O]) clearReplay() {
 }
 
 // End detaches the current reader, preserving its state for the next Begin.
+// Puts still waiting for the first synced mark are discarded; changes already
+// applied to visible keys remain.
 // It treats EOF as a clean end and returns ErrReplaced for a superseded stream.
 func (s *Stream[T, O]) End(err error) error {
 	r := s.receiver
