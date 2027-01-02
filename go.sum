@@ -1,7 +1,7 @@
 github.com/djylb/lifecycle v0.0.0-20270102171805-49e4326a2a23 h1:+P4IgD3ol+zcEohLIvP3UaAQaCjoM/0zL9OmzFAIUAY=
 github.com/djylb/lifecycle v0.0.0-20270102171805-49e4326a2a23/go.mod h1:Qs8zSvUSAoo5DTFYv2j1RfV0CHQO+UX1yz5o0OxCFJg=
-github.com/djylb/pmap v0.0.0-20270102171806-c346dc53cf25 h1:DtDYY9gTM91joQLDWB8bIldTygmyazs7WVF9SrDELZQ=
-github.com/djylb/pmap v0.0.0-20270102171806-c346dc53cf25/go.mod h1:GrAReUGW+6VULFKtfGrGSlhkdkr96V8qR70qrZMS1Ws=
+github.com/djylb/pmap v0.0.0-20270102172308-c752de997a5a h1:5f8LSg1KWC1QhGxH1vdh1NFr8Y3Parv3QIkUre2TLXw=
+github.com/djylb/pmap v0.0.0-20270102172308-c752de997a5a/go.mod h1:GrAReUGW+6VULFKtfGrGSlhkdkr96V8qR70qrZMS1Ws=
 github.com/djylb/scaletest v0.0.0-20261226232131-e3cf7101a2fa h1:3vp0or0vrm10AWAyenOYNfN36yu3uHeGUPNTIbSfJ2w=
 github.com/djylb/scaletest v0.0.0-20261226232131-e3cf7101a2fa/go.mod h1:RhF1+DEk2fqDNJbxt8tvVNYEQ2KKzgL4NjS8RiIDgyI=
 github.com/djylb/timeshim v0.0.0-20261226232457-5156a130fac1 h1:sS7B6AJjLQahHBVKCKexKAgM3NzXwtvU7YA2uidnVpU=
