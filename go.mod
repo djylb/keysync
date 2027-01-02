@@ -3,7 +3,7 @@ module github.com/djylb/keysync
 go 1.27.3
 
 require (
-	github.com/djylb/lifecycle v0.0.0-20261226214225-b50d6c164721
-	github.com/djylb/pmap v0.0.0-20261226214226-9c1bdd1227bb
-	github.com/djylb/timeshim v0.0.0-20261226205645-6311094b8b86
+	github.com/djylb/lifecycle v0.0.0-20270102171805-49e4326a2a23
+	github.com/djylb/pmap v0.0.0-20270102171806-c346dc53cf25
+	github.com/djylb/timeshim v0.0.0-20261226232457-5156a130fac1
 )
